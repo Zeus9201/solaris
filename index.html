@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Solaris">
+<meta name="theme-color" content="#101822">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<title>Solaris — учёт запчастей</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--card:#121a23;--line:#1e2a38;--text:#e6edf3;--mute:#8b98a5;--green:#34d399;--blue:#60a5fa;--gold:#fbbf24;--red:#f87171}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html{background:var(--bg)}
+body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:var(--bg);color:var(--text);font:15px -apple-system,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{flex:none;padding:10px 12px;background:#101822;border-bottom:1px solid var(--line)}
+.row{display:flex;gap:8px;align-items:center}
+h1{flex:1;font-size:17px}
+button,input,textarea{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer}
+header button{font-size:13px}
+.vin{font:11px ui-monospace,Menlo,monospace;color:var(--mute);margin:4px 0 8px;user-select:text;-webkit-user-select:text}
+.sum{flex:1;min-width:0;text-align:center;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:6px 2px;font-size:11px;color:var(--mute)}
+.sum b{display:block;font-size:16px;overflow-wrap:anywhere}
+.total{border-color:var(--gold);background:#fbbf2418}
+main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 12px 90px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:10px}
+.card.self{border-color:var(--green);background:#11231f}
+.card.serv{border-color:var(--blue);background:#121f30}
+.num{font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:10px;padding:2px 6px}
+.title{flex:1;min-width:0;background:none;border:0;outline:0;font-size:16px;font-weight:700}
+.fold{transition:transform .2s}
+.closed .fold{transform:rotate(-90deg)}
+.closed .body{display:none}
+.del{color:var(--red)}
+.body{display:grid;gap:8px;margin-top:10px}
+label{flex:1;min-width:0;font-size:12px;color:var(--mute)}
+.field{display:block;width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:16px;color:var(--text);outline:0}
+.field:focus{border-color:var(--blue)}
+textarea.field{min-height:50px;resize:none}
+.st{flex:1;font-size:13px}
+.self [data-s=self]{background:var(--green);color:#000;border-color:var(--green)}
+.serv [data-s=serv]{background:var(--blue);color:#000;border-color:var(--blue)}
+h2{font-size:15px;margin-bottom:8px}
+.item{display:flex;gap:10px;align-items:center;padding:4px 0}
+.item input{width:20px;height:20px;flex:none;accent-color:var(--green)}
+.item span{flex:1;min-width:0;overflow-wrap:anywhere}
+.done span{text-decoration:line-through;color:var(--mute)}
+.plus{width:46px;flex:none;color:var(--green);font-size:22px;padding:4px}
+.add{position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));padding:14px;font-weight:700;border-color:var(--green);border-radius:14px}
+#toast{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--green);color:#000;padding:12px 18px;border-radius:12px;font-weight:600;width:max-content;max-width:90%;display:none;z-index:9}
+#toast.err{background:var(--red)}
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>🚗 Hyundai Solaris</h1>
+    <button type="button" id="save">💾 Сохранить</button>
+    <button type="button" id="load">📂 Загрузить</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </div>
+  <div class="vin">VIN: Z94CT41DBCR178210</div>
+  <div class="row">
+    <div class="sum">Запчасти<b id="sp" style="color:var(--blue)"></b></div>
+    <div class="sum">Ремонт<b id="sr" style="color:var(--green)"></b></div>
+    <div class="sum total">Итого<b id="st" style="color:var(--gold)"></b></div>
+  </div>
+</header>
+<main id="main"><div id="list"></div><div id="checks"></div></main>
+<button type="button" class="add" id="add">➕ Добавить блок</button>
+<div id="toast" role="status"></div>
+
+<script>
+const KEY='v26';
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+const blank=()=>({title:'',p:'',r:'',s:'',date:'',note:'',closed:false});
+const first=(...v)=>v.find(x=>x!==undefined&&x!==null);
+
+// Приводит старые и новые данные к одному виду, не удаляя незнакомые поля
+function normalize(d){
+  const check=a=>(Array.isArray(a)?a:[]).map(x=>typeof x==='string'?{text:x,done:false}:
+    {...x,text:first(x.text,x.t,x.name,''),done:!!first(x.done,x.d,x.checked,x.c,false)});
+  return {...d,
+    list:(Array.isArray(d.list)?d.list:[]).map(c=>({...c,
+      title:first(c.title,c.name,c.n,c.t,''),
+      p:first(c.p,''),r:first(c.r,''),
+      s:first(c.s,c.status,c.st,''),
+      date:first(c.date,c.d,''),
+      note:first(c.note,c.notes,c.m,''),
+      closed:!!first(c.closed,c.collapsed,c.col,false)})),
+    shop:check(d.shop),todo:check(d.todo)};
+}
+
+let state={list:[blank()],shop:[],todo:[]};
+try{
+  const raw=localStorage.getItem(KEY);
+  if(raw)state=normalize(JSON.parse(raw));
+}catch(e){}
+
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){toast('❌ Не удалось сохранить в браузере',true)}}
+
+function totals(){
+  const num=v=>parseFloat(String(v).replace(',','.'))||0;
+  const p=state.list.reduce((a,c)=>a+num(c.p),0);
+  const r=state.list.reduce((a,c)=>a+(c.s==='serv'?num(c.r):0),0);
+  const fmt=v=>v.toLocaleString('ru-RU')+' ₽';
+  $('sp').textContent=fmt(p);$('sr').textContent=fmt(r);$('st').textContent=fmt(p+r);
+}
+
+const cardHTML=(c,i)=>`<div class="card ${esc(c.s)} ${c.closed?'closed':''}" data-i="${i}">
+  <div class="row head">
+    <span class="num">#${i+1}</span>
+    <input class="title" data-f="title" placeholder="Название..." value="${esc(c.title)}">
+    <button type="button" class="fold" data-a="fold" aria-label="Свернуть">▼</button>
+    <button type="button" class="del" data-a="del" aria-label="Удалить">🗑</button>
+  </div>
+  <div class="body">
+    <div class="row">
+      <label>Запчасть (₽)<input class="field" type="number" inputmode="decimal" data-f="p" value="${esc(c.p)}"></label>
+      <label>Ремонт (₽)<input class="field" type="number" inputmode="decimal" data-f="r" value="${esc(c.r)}"></label>
+    </div>
+    <div class="row">
+      <button type="button" class="st" data-s="self">🔧 Установил сам</button>
+      <button type="button" class="st" data-s="serv">🏢 Ремонт (сервис)</button>
+    </div>
+    <label>Дата<input class="field" data-f="date" placeholder="Например: 25.05" value="${esc(c.date)}"></label>
+    <label>Примечание<textarea class="field" data-f="note" placeholder="Заметки...">${esc(c.note)}</textarea></label>
+  </div>
+</div>`;
+
+const checkHTML=(k,title)=>`<section class="card" data-k="${k}">
+  <h2>${title}</h2>
+  ${state[k].map((x,i)=>`<div class="item ${x.done?'done':''}" data-i="${i}">
+    <input type="checkbox" ${x.done?'checked':''}><span>${esc(x.text)}</span>
+    <button type="button" class="del" data-a="rm" aria-label="Удалить">✕</button></div>`).join('')}
+  <div class="row"><input class="field new" placeholder="Добавить..." enterkeyhint="done">
+  <button type="button" class="plus" data-a="push" aria-label="Добавить">+</button></div>
+</section>`;
+
+function render(){
+  $('list').innerHTML=state.list.map(cardHTML).join('');
+  $('checks').innerHTML=checkHTML('shop','🛒 Что нужно купить')+checkHTML('todo','🔧 Что нужно поменять');
+  totals();
+}
+
+function push(sec){
+  const text=sec.querySelector('.new').value.trim();
+  if(!text)return;
+  const k=sec.dataset.k;
+  state[k].push({text,done:false});
+  save();render();
+  document.querySelector(`[data-k="${k}"] .new`).focus();
+}
+
+$('main').addEventListener('input',e=>{
+  const f=e.target.dataset.f;
+  if(!f)return;
+  state.list[e.target.closest('.card').dataset.i][f]=e.target.value;
+  save();
+  if(f==='p'||f==='r')totals();
+});
+
+$('main').addEventListener('change',e=>{
+  if(e.target.type!=='checkbox')return;
+  const k=e.target.closest('section').dataset.k;
+  state[k][e.target.closest('.item').dataset.i].done=e.target.checked;
+  save();render();
+});
+
+$('main').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.target.classList.contains('new'))push(e.target.closest('section'));
+});
+
+$('main').addEventListener('click',e=>{
+  const b=e.target.closest('button');
+  const card=e.target.closest('.card[data-i]');
+  if(!b){
+    // Нажатие на свободное место заголовка тоже сворачивает карточку
+    if(card&&e.target.closest('.head')&&e.target.tagName!=='INPUT')fold(card);
+    return;
+  }
+  const a=b.dataset.a;
+  if(a==='push')return push(b.closest('section'));
+  if(a==='rm'){
+    state[b.closest('section').dataset.k].splice(b.closest('.item').dataset.i,1);
+  }else if(a==='fold'){
+    return fold(card);
+  }else if(a==='del'){
+    state.list.splice(card.dataset.i,1);
+  }else if(b.dataset.s){
+    const c=state.list[card.dataset.i];
+    c.s=c.s===b.dataset.s?'':b.dataset.s;
+  }
+  save();render();
+});
+
+function fold(card){
+  const c=state.list[card.dataset.i];
+  c.closed=!c.closed;
+  card.classList.toggle('closed',c.closed);
+  save();
+}
+
+$('add').onclick=()=>{
+  state.list.push(blank());
+  save();render();
+  $('list').lastElementChild.scrollIntoView({behavior:'smooth'});
+};
+
+let timer;
+function toast(msg,err){
+  const t=$('toast');
+  t.textContent=msg;t.className=err?'err':'';t.style.display='block';
+  clearTimeout(timer);timer=setTimeout(()=>t.style.display='none',2500);
+}
+
+$('save').onclick=()=>{
+  const d=new Date(),z=n=>String(n).padStart(2,'0');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(state)],{type:'application/json'}));
+  a.download=`solaris-backup-${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}.json`;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+  toast('✅ Данные сохранены');
+};
+
+$('load').onclick=()=>$('file').click();
+$('file').onchange=e=>{
+  const file=e.target.files[0];
+  if(!file)return;
+  const fr=new FileReader();
+  fr.onload=()=>{
+    try{
+      const d=JSON.parse(fr.result);
+      if(![d.list,d.shop,d.todo].every(Array.isArray))throw 0;
+      state=normalize(d);
+      render();save();
+      toast('✅ Данные загружены');
+    }catch(err){toast('❌ Неверный формат файла',true)}
+  };
+  fr.onerror=()=>toast('❌ Не удалось прочитать файл',true);
+  fr.readAsText(file);
+  e.target.value='';
+};
+
+render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('service-worker.js').catch(()=>{});
+</script>
+</body>
+</html>
